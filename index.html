@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>FLOCKWATCH · ALPR camera recon</title>
+
+<!-- Add to Home Screen -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Flockwatch">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0a0e0f">
+<meta name="description" content="Map of automated license-plate-reader (ALPR) cameras from OpenStreetMap. A privacy & transparency tool.">
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+
+<style>
+  :root{
+    --bg:#0a0e0f;
+    --panel:rgba(12,18,20,.92);
+    --panel-solid:#0c1214;
+    --line:#1c2a2e;
+    --text:#cdd9da;
+    --muted:#6e8488;
+    --red:#ff3b3b;        /* cameras / surveilled */
+    --red-dim:rgba(255,59,59,.15);
+    --cyan:#22e0e0;       /* you / reference point */
+    --cyan-dim:rgba(34,224,224,.15);
+    --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,"Roboto Mono",monospace;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:var(--font);overscroll-behavior:none}
+  #map{position:fixed;inset:0;z-index:0;background:var(--bg)}
+  /* darken / desaturate the map tiles for the recon look */
+  .leaflet-tile-pane{filter:brightness(.55) contrast(1.05) saturate(.55) hue-rotate(170deg)}
+  .leaflet-container{background:var(--bg);font-family:var(--font)}
+  .leaflet-control-attribution{display:none}
+
+  /* ---- top bar : search ---- */
+  #top{position:fixed;top:0;left:0;right:0;z-index:1000;
+    padding:calc(env(safe-area-inset-top) + 8px) 8px 8px;
+    display:flex;gap:6px;pointer-events:none}
+  #top > *{pointer-events:auto}
+  #searchForm{flex:1;display:flex;background:var(--panel);border:1px solid var(--line);
+    border-radius:10px;backdrop-filter:blur(8px);overflow:hidden}
+  #searchInput{flex:1;min-width:0;background:transparent;border:0;outline:none;
+    color:var(--text);font-size:16px;padding:11px 12px;font-family:var(--font)}
+  #searchInput::placeholder{color:var(--muted)}
+  #searchBtn{background:transparent;border:0;color:var(--cyan);font-size:15px;
+    padding:0 14px;font-weight:600}
+  .iconbtn{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+    color:var(--cyan);width:44px;font-size:19px;backdrop-filter:blur(8px);
+    display:flex;align-items:center;justify-content:center}
+
+  /* ---- search-this-area floating button ---- */
+  #scanArea{position:fixed;left:50%;transform:translateX(-50%);
+    top:calc(env(safe-area-inset-top) + 60px);z-index:900;
+    background:var(--red);color:#170000;border:0;border-radius:20px;
+    padding:9px 18px;font-weight:700;font-size:14px;letter-spacing:.02em;
+    box-shadow:0 4px 18px rgba(255,59,59,.35);font-family:var(--font)}
+  #scanArea:disabled{opacity:.6}
+
+  /* ---- bottom panel : stats + exposure ---- */
+  #panel{position:fixed;left:0;right:0;bottom:0;z-index:1000;
+    background:var(--panel);border-top:1px solid var(--line);
+    backdrop-filter:blur(12px);
+    padding:12px 12px calc(env(safe-area-inset-bottom) + 12px);
+    border-radius:16px 16px 0 0;transition:transform .25s ease}
+  #panel.collapsed{transform:translateY(calc(100% - 52px))}
+  #handle{display:flex;align-items:center;justify-content:space-between;
+    cursor:pointer;height:28px;margin:-4px 0 6px}
+  #handle .grip{position:absolute;left:50%;transform:translateX(-50%);
+    width:36px;height:4px;border-radius:2px;background:var(--line)}
+  #title{font-weight:800;font-size:13px;letter-spacing:.14em;color:var(--red)}
+  #title .w{color:var(--text)}
+  #countBadge{font-family:var(--mono);font-size:12px;color:var(--muted)}
+
+  /* exposure readout */
+  #exposure{display:flex;gap:10px;margin:4px 0 10px}
+  .exp-card{flex:1;background:var(--cyan-dim);border:1px solid rgba(34,224,224,.25);
+    border-radius:10px;padding:9px 10px}
+  .exp-card.red{background:var(--red-dim);border-color:rgba(255,59,59,.3)}
+  .exp-num{font-family:var(--mono);font-size:22px;font-weight:700;line-height:1.05;color:var(--cyan)}
+  .exp-card.red .exp-num{color:var(--red)}
+  .exp-lbl{font-size:10.5px;color:var(--muted);text-transform:uppercase;
+    letter-spacing:.06em;margin-top:3px}
+  #expHint{font-size:11.5px;color:var(--muted);margin:-4px 0 10px;line-height:1.4}
+  #expHint b{color:var(--cyan)}
+
+  /* manufacturer chips */
+  #chips{display:flex;flex-wrap:wrap;gap:6px;max-height:96px;overflow:auto}
+  .chip{background:transparent;border:1px solid var(--line);border-radius:14px;
+    color:var(--text);font-size:12px;padding:5px 10px;font-family:var(--font);
+    display:flex;align-items:center;gap:6px;white-space:nowrap}
+  .chip .n{font-family:var(--mono);color:var(--muted)}
+  .chip.active{border-color:var(--red);background:var(--red-dim);color:var(--red)}
+  .chip.active .n{color:var(--red)}
+
+  /* popups */
+  .leaflet-popup-content-wrapper{background:var(--panel-solid);color:var(--text);
+    border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.6)}
+  .leaflet-popup-tip{background:var(--panel-solid);border:1px solid var(--line)}
+  .leaflet-popup-content{margin:11px 13px;font-size:13px;line-height:1.5}
+  .pop-h{color:var(--red);font-weight:700;letter-spacing:.04em;margin-bottom:5px;
+    text-transform:uppercase;font-size:11px}
+  .pop-row{display:flex;justify-content:space-between;gap:14px}
+  .pop-row .k{color:var(--muted)}
+  .pop-row .v{font-family:var(--mono);text-align:right}
+  .pop-link{display:inline-block;margin-top:7px;color:var(--cyan);
+    text-decoration:none;font-size:12px}
+  .leaflet-popup-close-button{color:var(--muted)!important}
+
+  /* toast */
+  #toast{position:fixed;left:50%;transform:translateX(-50%);
+    bottom:calc(env(safe-area-inset-bottom) + 130px);
+    z-index:2000;max-width:86%;background:var(--panel-solid);
+    border:1px solid var(--red);color:var(--text);padding:10px 14px;border-radius:10px;
+    font-size:13px;line-height:1.4;box-shadow:0 8px 30px rgba(0,0,0,.6);
+    opacity:0;pointer-events:none;transition:opacity .25s}
+  #toast.show{opacity:1}
+  #toast.ok{border-color:var(--cyan)}
+
+  /* loading bar */
+  #loading{position:fixed;top:0;left:0;height:2px;width:0;z-index:3000;
+    background:var(--red);transition:width .3s ease,opacity .4s;box-shadow:0 0 8px var(--red)}
+
+  .attr{font-size:10px;color:var(--muted);margin-top:9px;text-align:center;
+    border-top:1px solid var(--line);padding-top:8px;letter-spacing:.02em}
+  .attr a{color:var(--muted)}
+  .crosshair{cursor:crosshair}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="loading"></div>
+
+<div id="top">
+  <form id="searchForm" autocomplete="off">
+    <input id="searchInput" type="search" placeholder="Search a place…" enterkeyhint="search">
+    <button id="searchBtn" type="submit">Go</button>
+  </form>
+  <button class="iconbtn" id="gpsBtn" title="Use my location" type="button">◎</button>
+</div>
+
+<button id="scanArea" type="button">⟳ Search this area</button>
+
+<div id="panel">
+  <div id="handle">
+    <div id="title">FLOCK<span class="w">WATCH</span></div>
+    <div class="grip"></div>
+    <div id="countBadge">— in view</div>
+  </div>
+
+  <div id="exposure">
+    <div class="exp-card red">
+      <div class="exp-num" id="expCount">—</div>
+      <div class="exp-lbl">Cameras ≤500m</div>
+    </div>
+    <div class="exp-card">
+      <div class="exp-num" id="expNearest">—</div>
+      <div class="exp-lbl">Nearest camera</div>
+    </div>
+  </div>
+  <div id="expHint">Tap the map or use <b>◎ GPS</b> to drop a <b>reference point</b> — see who can watch that spot.</div>
+
+  <div id="chips"></div>
+  <div class="attr">© OpenStreetMap contributors · DeFlock · ODbL</div>
+</div>
+
+<div id="toast"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+  integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script>
+(function(){
+"use strict";
+
+var SB = [34.4208, -119.6982];   // Santa Barbara
+var RING_M = 500;
+var UA = "Flockwatch/1.0 (ALPR transparency map; contact via github)";
+
+var map = L.map('map', {zoomControl:false, attributionControl:false})
+  .setView(SB, 14);
+L.control.zoom({position:'bottomright'}).addTo(map);
+
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, crossOrigin: true
+}).addTo(map);
+
+// canvas renderer -> fast circle markers
+var canvas = L.canvas({padding:0.5});
+var camLayer = L.layerGroup().addTo(map);
+
+var cameras = [];        // {lat,lon,id,tags,man}
+var markers = [];        // parallel circleMarkers
+var activeFilter = null; // manufacturer string or null
+var refPoint = null;     // L.latLng
+var refMarker = null, refRing = null;
+var busy = false;
+
+/* ---------- helpers ---------- */
+function $(id){ return document.getElementById(id); }
+
+var CARD = {N:0,NNE:22.5,NE:45,ENE:67.5,E:90,ESE:112.5,SE:135,SSE:157.5,
+  S:180,SSW:202.5,SW:225,WSW:247.5,W:270,WNW:292.5,NW:315,NNW:337.5};
+var DIRS = ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"];
+
+function parseDirection(raw){
+  if(raw==null) return null;
+  var s = String(raw).trim();
+  if(s==="") return null;
+  var num = parseFloat(s);
+  if(!isNaN(num) && /^-?\d/.test(s)){
+    num = ((num % 360) + 360) % 360;
+    return { deg: Math.round(num), card: DIRS[Math.round(num/22.5)%16] };
+  }
+  var key = s.toUpperCase().replace(/[^NSEW]/g,"");
+  if(CARD.hasOwnProperty(key)) return { deg: CARD[key], card: key };
+  return { deg: null, card: s };
+}
+
+function dirLabel(raw){
+  var d = parseDirection(raw);
+  if(!d) return null;
+  if(d.deg!=null && d.card) return d.deg + "° (" + d.card + ")";
+  if(d.deg!=null) return d.deg + "°";
+  return d.card;
+}
+
+function manufacturer(tags){
+  return tags.manufacturer || tags.brand || tags.operator || "Unknown";
+}
+
+// haversine, metres
+function distM(a, b){
+  var R=6371000, toR=Math.PI/180;
+  var dLat=(b.lat-a.lat)*toR, dLon=(b.lng-a.lng)*toR;
+  var la1=a.lat*toR, la2=b.lat*toR;
+  var h=Math.sin(dLat/2)*Math.sin(dLat/2)+
+        Math.cos(la1)*Math.cos(la2)*Math.sin(dLon/2)*Math.sin(dLon/2);
+  return 2*R*Math.asin(Math.sqrt(h));
+}
+function fmtDist(m){
+  if(m==null) return "—";
+  if(m<1000) return Math.round(m)+" m";
+  return (m/1000).toFixed(m<10000?2:1)+" km";
+}
+
+/* ---------- UI feedback ---------- */
+var toastT;
+function toast(msg, ok){
+  var t=$('toast');
+  t.innerHTML=msg;
+  t.className = ok ? 'show ok' : 'show';
+  clearTimeout(toastT);
+  toastT=setTimeout(function(){ t.className=''; }, ok?3000:6000);
+}
+function loading(on){
+  var l=$('loading');
+  if(on){ l.style.opacity=1; l.style.width='15%';
+    setTimeout(function(){ l.style.width='75%'; },200); }
+  else { l.style.width='100%';
+    setTimeout(function(){ l.style.opacity=0; l.style.width='0'; },300); }
+}
+
+/* ---------- Overpass ---------- */
+function searchArea(){
+  if(busy) return;
+  var b = map.getBounds();
+  var s=b.getSouth().toFixed(6), w=b.getWest().toFixed(6),
+      n=b.getNorth().toFixed(6), e=b.getEast().toFixed(6);
+  var q='[out:json][timeout:25];node["man_made"="surveillance"]'+
+        '["surveillance:type"="ALPR"]('+s+','+w+','+n+','+e+');out body;';
+
+  busy=true; loading(true);
+  $('scanArea').disabled=true; $('scanArea').textContent='⟳ Scanning…';
+
+  fetch('https://overpass-api.de/api/interpreter', {
+    method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:'data='+encodeURIComponent(q)
+  })
+  .then(function(r){
+    if(r.status===429 || r.status===504) throw new Error('rate');
+    if(!r.ok) throw new Error('http '+r.status);
+    return r.json();
+  })
+  .then(function(data){
+    ingest(data.elements||[]);
+    var n=cameras.length;
+    toast(n? ('Found <b>'+n+'</b> ALPR camera'+(n!==1?'s':'')+' in view'):
+             'No ALPR cameras mapped in this area yet', true);
+  })
+  .catch(function(err){
+    if(String(err.message).indexOf('rate')>=0)
+      toast('Overpass is rate-limiting. Wait ~20s and tap <b>Search this area</b> again.');
+    else
+      toast('Couldn’t reach Overpass. Check connection and retry in a moment.');
+  })
+  .finally(function(){
+    busy=false; loading(false);
+    $('scanArea').disabled=false; $('scanArea').textContent='⟳ Search this area';
+  });
+}
+
+function ingest(elements){
+  cameras = elements.filter(function(el){ return el.lat!=null && el.lon!=null; })
+    .map(function(el){
+      var tags = el.tags||{};
+      return { id:el.id, lat:el.lat, lon:el.lon, tags:tags, man:manufacturer(tags) };
+    });
+  activeFilter=null;
+  renderCameras();
+  renderChips();
+  updateExposure();
+}
+
+/* ---------- render cameras ---------- */
+function renderCameras(){
+  camLayer.clearLayers();
+  markers=[];
+  cameras.forEach(function(c){
+    if(activeFilter && c.man!==activeFilter) return;
+    var m=L.circleMarker([c.lat,c.lon], {
+      renderer:canvas, radius:6, weight:1.5,
+      color:'#ff6b6b', fillColor:'#ff3b3b', fillOpacity:.85
+    });
+    m.bindPopup(popupHTML(c), {closeButton:true, maxWidth:260});
+    m.addTo(camLayer);
+    markers.push(m);
+  });
+  var shown=markers.length, total=cameras.length;
+  $('countBadge').textContent = activeFilter
+    ? shown+' / '+total+' in view'
+    : total+' in view';
+}
+
+function popupHTML(c){
+  var t=c.tags;
+  var rows=[['Manufacturer', c.man]];
+  var dl=dirLabel(t.direction || t['camera:direction']);
+  if(dl) rows.push(['Facing', dl]);
+  if(t['surveillance:zone']) rows.push(['Zone', t['surveillance:zone']]);
+  if(t['camera:mount']) rows.push(['Mount', t['camera:mount']]);
+  if(t['camera:type']) rows.push(['Type', t['camera:type']]);
+  rows.push(['Coords', c.lat.toFixed(5)+', '+c.lon.toFixed(5)]);
+  var html='<div class="pop-h">ALPR camera</div>';
+  rows.forEach(function(r){
+    html+='<div class="pop-row"><span class="k">'+r[0]+
+      '</span><span class="v">'+esc(r[1])+'</span></div>';
+  });
+  html+='<a class="pop-link" target="_blank" rel="noopener" href="https://www.openstreetmap.org/node/'+
+    c.id+'">View OSM node #'+c.id+' ↗</a>';
+  return html;
+}
+function esc(s){ return String(s).replace(/[&<>"]/g,function(m){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]; }); }
+
+/* ---------- chips ---------- */
+function renderChips(){
+  var counts={};
+  cameras.forEach(function(c){ counts[c.man]=(counts[c.man]||0)+1; });
+  var items=Object.keys(counts).map(function(k){ return [k,counts[k]]; })
+    .sort(function(a,b){ return b[1]-a[1]; });
+  var box=$('chips'); box.innerHTML='';
+  if(!items.length){ box.innerHTML='<span class="chip" style="border-style:dashed">No cameras — tap “Search this area”</span>'; return; }
+  items.forEach(function(it){
+    var b=document.createElement('button');
+    b.className='chip'+(activeFilter===it[0]?' active':'');
+    b.innerHTML=esc(it[0])+' <span class="n">'+it[1]+'</span>';
+    b.onclick=function(){
+      activeFilter = (activeFilter===it[0]) ? null : it[0];
+      renderCameras(); renderChips(); updateExposure();
+    };
+    box.appendChild(b);
+  });
+}
+
+/* ---------- reference point + exposure ---------- */
+function setRef(latlng){
+  refPoint=latlng;
+  if(refMarker){ map.removeLayer(refMarker); map.removeLayer(refRing); }
+  refRing=L.circle(latlng, {radius:RING_M, color:'#22e0e0', weight:1.5,
+    fillColor:'#22e0e0', fillOpacity:.07, dashArray:'4 5'}).addTo(map);
+  refMarker=L.circleMarker(latlng, {renderer:canvas, radius:7, weight:2,
+    color:'#062b2b', fillColor:'#22e0e0', fillOpacity:1}).addTo(map);
+  refMarker.bindPopup('<div class="pop-h" style="color:#22e0e0">Your reference point</div>'+
+    '<div class="pop-row"><span class="k">Coords</span><span class="v">'+
+    latlng.lat.toFixed(5)+', '+latlng.lng.toFixed(5)+'</span></div>');
+  updateExposure();
+}
+
+function updateExposure(){
+  if(!refPoint){
+    $('expCount').textContent='—'; $('expNearest').textContent='—';
+    return;
+  }
+  var within=0, nearest=null;
+  var pool = activeFilter ? cameras.filter(function(c){return c.man===activeFilter;}) : cameras;
+  pool.forEach(function(c){
+    var d=distM(refPoint, {lat:c.lat,lng:c.lon});
+    if(d<=RING_M) within++;
+    if(nearest==null || d<nearest) nearest=d;
+  });
+  $('expCount').textContent=within;
+  $('expNearest').textContent=fmtDist(nearest);
+  $('expHint').innerHTML = within
+    ? '<b style="color:#ff3b3b">'+within+'</b> camera'+(within!==1?'s':'')+
+      ' can watch this spot — nearest is <b>'+fmtDist(nearest)+'</b> away.'
+    : 'No mapped cameras within '+RING_M+' m of this spot'+
+      (nearest!=null? ' (nearest <b>'+fmtDist(nearest)+'</b>).':'.');
+}
+
+/* ---------- geocode (Nominatim) ---------- */
+function geocode(qstr){
+  loading(true);
+  fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+
+    encodeURIComponent(qstr), {headers:{'Accept':'application/json'}})
+  .then(function(r){ return r.json(); })
+  .then(function(res){
+    if(!res || !res.length){ toast('No place found for “'+esc(qstr)+'”.'); loading(false); return; }
+    var p=res[0];
+    map.setView([parseFloat(p.lat), parseFloat(p.lon)], 15);
+    loading(false);
+    setTimeout(searchArea, 350);
+  })
+  .catch(function(){ loading(false); toast('Place search failed. Try again shortly.'); });
+}
+
+/* ---------- geolocation ---------- */
+function locate(){
+  if(!('geolocation' in navigator)){
+    toast('Geolocation unavailable. Tap the map to drop a reference point instead.');
+    return;
+  }
+  toast('Locating…', true);
+  navigator.geolocation.getCurrentPosition(function(pos){
+    var ll=L.latLng(pos.coords.latitude, pos.coords.longitude);
+    map.setView(ll, 15);
+    setRef(ll);
+    toast('Reference point set to your location.', true);
+    setTimeout(searchArea, 350);
+  }, function(err){
+    toast('Location blocked'+(err && err.code===1?' (permission denied)':'')+
+      '. Tap the map to drop a reference point instead.');
+  }, {enableHighAccuracy:true, timeout:10000, maximumAge:60000});
+}
+
+/* ---------- events ---------- */
+$('searchForm').addEventListener('submit', function(e){
+  e.preventDefault();
+  var q=$('searchInput').value.trim();
+  if(q){ $('searchInput').blur(); geocode(q); }
+});
+$('gpsBtn').addEventListener('click', locate);
+$('scanArea').addEventListener('click', searchArea);
+
+map.on('click', function(e){ setRef(e.latlng); });
+
+// collapsible panel
+$('handle').addEventListener('click', function(){
+  $('panel').classList.toggle('collapsed');
+});
+
+/* ---------- boot ---------- */
+map.whenReady(function(){ setTimeout(searchArea, 400); });
+
+})();
+</script>
+</body>
+</html>
