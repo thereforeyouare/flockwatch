@@ -36,9 +36,24 @@
     font-family:var(--font);overscroll-behavior:none}
   #map{position:fixed;inset:0;z-index:0;background:var(--bg)}
   /* darken / desaturate the map tiles for the recon look */
-  .leaflet-tile-pane{filter:brightness(.55) contrast(1.05) saturate(.55) hue-rotate(170deg)}
+  .leaflet-tile-pane{filter:brightness(.5) contrast(1.1) saturate(.5) hue-rotate(170deg)}
   .leaflet-container{background:var(--bg);font-family:var(--font)}
   .leaflet-control-attribution{display:none}
+  /* soft glow on the canvas markers */
+  .leaflet-overlay-pane canvas{filter:drop-shadow(0 0 3px rgba(255,59,59,.55))}
+
+  /* CRT scanline + vignette overlay (purely cosmetic) */
+  #fx{position:fixed;inset:0;z-index:500;pointer-events:none;
+    background:
+      radial-gradient(120% 90% at 50% 40%, transparent 55%, rgba(0,0,0,.55) 100%),
+      repeating-linear-gradient(0deg, rgba(0,0,0,.16) 0 1px, transparent 1px 3px);
+    mix-blend-mode:multiply;opacity:.6}
+  #fx::after{content:"";position:absolute;inset:0;
+    background:linear-gradient(120deg, transparent 30%, rgba(34,224,224,.04) 50%, transparent 70%)}
+
+  /* zoom control restyle */
+  .leaflet-control-zoom a{background:var(--panel)!important;color:var(--cyan)!important;
+    border-color:var(--line)!important;backdrop-filter:blur(8px)}
 
   /* ---- top bar : search ---- */
   #top{position:fixed;top:0;left:0;right:0;z-index:1000;
@@ -60,24 +75,36 @@
   #scanArea{position:fixed;left:50%;transform:translateX(-50%);
     top:calc(env(safe-area-inset-top) + 60px);z-index:900;
     background:var(--red);color:#170000;border:0;border-radius:20px;
-    padding:9px 18px;font-weight:700;font-size:14px;letter-spacing:.02em;
-    box-shadow:0 4px 18px rgba(255,59,59,.35);font-family:var(--font)}
-  #scanArea:disabled{opacity:.6}
+    padding:9px 18px;font-weight:800;font-size:14px;letter-spacing:.03em;
+    box-shadow:0 4px 18px rgba(255,59,59,.45),0 0 0 1px rgba(255,120,120,.4) inset;
+    font-family:var(--font);animation:scanpulse 2.6s ease-in-out infinite}
+  @keyframes scanpulse{0%,100%{box-shadow:0 4px 18px rgba(255,59,59,.35),0 0 0 1px rgba(255,120,120,.3) inset}
+    50%{box-shadow:0 4px 26px rgba(255,59,59,.7),0 0 0 1px rgba(255,150,150,.6) inset}}
+  #scanArea:disabled{opacity:.7;animation:none}
 
   /* ---- bottom panel : stats + exposure ---- */
   #panel{position:fixed;left:0;right:0;bottom:0;z-index:1000;
     background:var(--panel);border-top:1px solid var(--line);
     backdrop-filter:blur(12px);
     padding:12px 12px calc(env(safe-area-inset-bottom) + 12px);
-    border-radius:16px 16px 0 0;transition:transform .25s ease}
+    border-radius:16px 16px 0 0;transition:transform .25s ease;
+    box-shadow:0 -8px 40px rgba(0,0,0,.5)}
+  #panel::before{content:"";position:absolute;top:0;left:18px;right:18px;height:1px;
+    background:linear-gradient(90deg,transparent,var(--red),var(--cyan),transparent);
+    opacity:.55}
   #panel.collapsed{transform:translateY(calc(100% - 52px))}
   #handle{display:flex;align-items:center;justify-content:space-between;
     cursor:pointer;height:28px;margin:-4px 0 6px}
   #handle .grip{position:absolute;left:50%;transform:translateX(-50%);
     width:36px;height:4px;border-radius:2px;background:var(--line)}
-  #title{font-weight:800;font-size:13px;letter-spacing:.14em;color:var(--red)}
-  #title .w{color:var(--text)}
-  #countBadge{font-family:var(--mono);font-size:12px;color:var(--muted)}
+  #title{font-weight:800;font-size:13px;letter-spacing:.16em;color:var(--red);
+    text-shadow:0 0 10px rgba(255,59,59,.55);display:flex;align-items:center;gap:7px}
+  #title::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--red);
+    box-shadow:0 0 8px var(--red);animation:blink 1.6s steps(1) infinite}
+  @keyframes blink{0%,60%{opacity:1}61%,100%{opacity:.25}}
+  #title .w{color:var(--text);text-shadow:none}
+  #countBadge{font-family:var(--mono);font-size:12px;color:var(--cyan);
+    text-shadow:0 0 8px rgba(34,224,224,.4)}
 
   /* exposure readout */
   #exposure{display:flex;gap:10px;margin:4px 0 10px}
@@ -110,9 +137,16 @@
   .pop-row{display:flex;justify-content:space-between;gap:14px}
   .pop-row .k{color:var(--muted)}
   .pop-row .v{font-family:var(--mono);text-align:right}
-  .pop-link{display:inline-block;margin-top:7px;color:var(--cyan);
-    text-decoration:none;font-size:12px}
+  .pop-links{margin-top:9px;border-top:1px solid var(--line);padding-top:7px;
+    display:flex;flex-direction:column;gap:5px}
+  .pop-link{color:var(--cyan);text-decoration:none;font-size:12px;font-family:var(--mono);
+    letter-spacing:.01em}
+  .pop-link:active{color:#fff}
   .leaflet-popup-close-button{color:var(--muted)!important}
+
+  /* pulsing reference ring */
+  @keyframes ringpulse{0%,100%{stroke-opacity:.85}50%{stroke-opacity:.2}}
+  .ref-ring{animation:ringpulse 2.4s ease-in-out infinite}
 
   /* toast */
   #toast{position:fixed;left:50%;transform:translateX(-50%);
@@ -136,6 +170,7 @@
 </head>
 <body>
 <div id="map"></div>
+<div id="fx"></div>
 <div id="loading"></div>
 
 <div id="top">
@@ -353,8 +388,28 @@ function popupHTML(c){
     html+='<div class="pop-row"><span class="k">'+r[0]+
       '</span><span class="v">'+esc(r[1])+'</span></div>';
   });
-  html+='<a class="pop-link" target="_blank" rel="noopener" href="https://www.openstreetmap.org/node/'+
-    c.id+'">View OSM node #'+c.id+' ↗</a>';
+
+  // ---- "view" links ----
+  var lat=c.lat, lon=c.lon;
+  var d=parseDirection(t.direction || t['camera:direction']);
+  var heading = (d && d.deg!=null) ? '&heading='+d.deg : '';
+  var sv='https://www.google.com/maps/@?api=1&map_action=pano&viewpoint='+
+         lat+','+lon+heading;
+  var mly='https://www.mapillary.com/app/?lat='+lat+'&lng='+lon+'&z=18';
+  var links=[];
+  // explicit feed/source tag if OSM ever has one
+  var src=t.url||t.website||t['contact:webcam']||t.image;
+  if(src) links.push(['◉ Camera source', src]);
+  links.push(['▶ Street View — what it sees', sv]);
+  links.push(['◇ Mapillary street imagery', mly]);
+  links.push(['⌖ OSM node #'+c.id, 'https://www.openstreetmap.org/node/'+c.id]);
+
+  html+='<div class="pop-links">';
+  links.forEach(function(l){
+    html+='<a class="pop-link" target="_blank" rel="noopener" href="'+esc(l[1])+'">'+
+      l[0]+' ↗</a>';
+  });
+  html+='</div>';
   return html;
 }
 function esc(s){ return String(s).replace(/[&<>"]/g,function(m){
@@ -385,7 +440,8 @@ function setRef(latlng){
   refPoint=latlng;
   if(refMarker){ map.removeLayer(refMarker); map.removeLayer(refRing); }
   refRing=L.circle(latlng, {radius:RING_M, color:'#22e0e0', weight:1.5,
-    fillColor:'#22e0e0', fillOpacity:.07, dashArray:'4 5'}).addTo(map);
+    fillColor:'#22e0e0', fillOpacity:.07, dashArray:'4 5',
+    className:'ref-ring'}).addTo(map);
   refMarker=L.circleMarker(latlng, {renderer:canvas, radius:7, weight:2,
     color:'#062b2b', fillColor:'#22e0e0', fillOpacity:1}).addTo(map);
   refMarker.bindPopup('<div class="pop-h" style="color:#22e0e0">Your reference point</div>'+
